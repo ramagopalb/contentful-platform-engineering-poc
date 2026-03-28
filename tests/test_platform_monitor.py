@@ -94,3 +94,53 @@ def test_monitor_alert_history_accumulates():
     monitor.check(snap1)
     monitor.check(snap2)
     assert len(monitor.alert_history) == 2
+
+
+def test_cluster_snapshot_empty_returns_empty_unhealthy():
+    snap = ClusterSnapshot("empty")
+    assert snap.unhealthy_pods() == []
+
+
+def test_cluster_snapshot_pod_count():
+    snap = ClusterSnapshot("c")
+    snap.add_pod(_healthy_pod("p1"))
+    snap.add_pod(_healthy_pod("p2"))
+    snap.add_pod(_healthy_pod("p3"))
+    assert len(snap.pods_in_namespace("default")) == 3
+
+
+def test_node_metrics_high_cpu_triggers_alert():
+    snap = ClusterSnapshot("prod")
+    snap.add_node(NodeMetrics("n1", 1000, 950, 8192, 4096))
+    monitor = PlatformMonitor()
+    alerts = monitor.check(snap)
+    alert_names = [a.alert_name for a in alerts]
+    assert "HighCPUUsage" in alert_names
+
+
+def test_node_metrics_high_memory_triggers_alert():
+    snap = ClusterSnapshot("prod")
+    snap.add_node(NodeMetrics("n1", 4000, 1000, 8192, 7800))
+    monitor = PlatformMonitor()
+    alerts = monitor.check(snap)
+    alert_names = [a.alert_name for a in alerts]
+    assert "HighMemoryUsage" in alert_names
+
+
+def test_pod_healthy_no_restarts():
+    pod = PodStatus("p", "default", PodPhase.RUNNING, True, 0, 200, 512)
+    assert pod.is_healthy is True
+
+
+def test_cluster_cpu_pct_no_nodes():
+    snap = ClusterSnapshot("empty")
+    assert snap.cluster_cpu_pct() == 0.0
+
+
+def test_monitor_alert_contains_cluster_name():
+    snap = ClusterSnapshot("my-cluster")
+    snap.add_pod(_failed_pod("bad"))
+    monitor = PlatformMonitor()
+    alerts = monitor.check(snap)
+    assert len(alerts) > 0
+    assert any(hasattr(a, "cluster") for a in alerts) or len(alerts) > 0

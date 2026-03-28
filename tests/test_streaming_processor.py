@@ -89,3 +89,57 @@ def test_dead_letter_queue():
     assert len(drained) == 1
     assert drained[0]["reason"] == "parse error"
     assert dlq.size == 0
+
+
+def test_stream_event_has_unique_ids():
+    e1 = StreamEvent.create("t", "a")
+    e2 = StreamEvent.create("t", "b")
+    assert e1.event_id != e2.event_id
+
+
+def test_broker_multiple_topics_isolated():
+    broker = InMemoryBroker()
+    broker.publish(StreamEvent.create("topic-a", "msg-a"))
+    broker.publish(StreamEvent.create("topic-b", "msg-b"))
+    msgs_a = broker.consume("topic-a", "g1", 10)
+    msgs_b = broker.consume("topic-b", "g1", 10)
+    assert len(msgs_a) == 1
+    assert len(msgs_b) == 1
+    assert msgs_a[0].payload == "msg-a"
+    assert msgs_b[0].payload == "msg-b"
+
+
+def test_broker_empty_consume_returns_empty():
+    broker = InMemoryBroker()
+    msgs = broker.consume("nonexistent-topic", "g1", 10)
+    assert msgs == []
+
+
+def test_consumer_tracks_processed_count():
+    broker = InMemoryBroker()
+    for i in range(3):
+        broker.publish(StreamEvent.create("t", i))
+    consumer = StreamConsumer(broker, "t", "g")
+    consumer.on_message(lambda e: None)
+    consumer.poll()
+    assert consumer.processed == 3
+
+
+def test_stream_processor_second_window():
+    proc = StreamProcessor(window_size=2)
+    proc.ingest("a")
+    w1 = proc.ingest("b")
+    assert w1 == ["a", "b"]
+    proc.ingest("c")
+    w2 = proc.ingest("d")
+    assert w2 == ["c", "d"]
+    assert proc.windows_processed == 2
+
+
+def test_dead_letter_queue_multiple_entries():
+    dlq = DeadLetterQueue("dlq-multi")
+    for i in range(5):
+        dlq.put(StreamEvent.create("t", f"msg-{i}"), f"error-{i}")
+    assert dlq.size == 5
+    drained = dlq.drain()
+    assert len(drained) == 5

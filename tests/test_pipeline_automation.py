@@ -87,3 +87,60 @@ def test_pipeline_monitor_no_alerts_healthy():
 def test_pipeline_throughput_calculation():
     m = PipelineMetrics(records_out=1000, duration_ms=2000)
     assert m.throughput == pytest.approx(500.0)
+
+
+def test_pipeline_metrics_zero_duration_throughput():
+    m = PipelineMetrics(records_out=100, duration_ms=0)
+    assert m.throughput == 0.0
+
+
+def test_pipeline_metrics_zero_records_in_success_rate():
+    m = PipelineMetrics(records_in=0, records_out=0)
+    assert m.success_rate == 1.0
+
+
+def test_extract_with_fewer_records_than_batch():
+    step = ExtractStep("src", batch_size=100)
+    result = step.extract([1, 2, 3])
+    assert result == [1, 2, 3]
+
+
+def test_transform_empty_input():
+    step = TransformStep([lambda x: x * 2])
+    out, dropped = step.transform([])
+    assert out == []
+    assert dropped == 0
+
+
+def test_load_step_accumulates_across_calls():
+    step = LoadStep("sink")
+    step.load([1, 2])
+    step.load([3, 4])
+    assert step.stored == [1, 2, 3, 4]
+
+
+def test_etl_pipeline_drops_counted():
+    pipeline = ETLPipeline(
+        "drop_test",
+        ExtractStep("src", 5),
+        TransformStep([lambda x: 1 / x]),
+        LoadStep("sink"),
+    )
+    metrics = pipeline.run([0, 1, 2, 3, 4])
+    assert metrics.records_dropped == 1
+
+
+def test_pipeline_monitor_slow_alert():
+    monitor = build_default_monitor()
+    metrics = PipelineMetrics(records_in=100, records_out=100, records_dropped=0, duration_ms=40000)
+    alerts = monitor.evaluate("slow_pipe", metrics)
+    names = [a["rule"] for a in alerts]
+    assert "slow_pipeline" in names
+
+
+def test_pipeline_monitor_accumulates_alert_history():
+    monitor = build_default_monitor()
+    m = PipelineMetrics(records_in=100, records_out=80, records_dropped=20)
+    monitor.evaluate("p1", m)
+    monitor.evaluate("p2", m)
+    assert len(monitor.all_alerts) == 4

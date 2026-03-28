@@ -86,3 +86,58 @@ def test_infra_state_tracker_checksum_changes():
     tracker.apply("prod", {"vpc": "172.16.0.0/12"})
     cs2 = tracker.checksum("prod")
     assert cs1 != cs2
+
+
+def test_terraform_module_no_inputs_hcl():
+    mod = TerraformModule("simple", "hashicorp/null", "1.0.0")
+    hcl = mod.to_hcl()
+    assert 'module "simple"' in hcl
+    assert 'source  = "hashicorp/null"' in hcl
+
+
+def test_terraform_workspace_different_envs():
+    ws_dev = TerraformWorkspace("api", "dev", "eu-west-1")
+    ws_prod = TerraformWorkspace("api", "prod", "eu-west-1")
+    assert ws_dev.state_key != ws_prod.state_key
+
+
+def test_module_registry_empty_search():
+    registry = ModuleRegistry()
+    registry.register(TerraformModule("rds", "source/rds", "1.0.0"))
+    results = registry.search("eks")
+    assert results == []
+
+
+def test_module_registry_multiple_matches():
+    registry = ModuleRegistry()
+    registry.register(TerraformModule("eks-workers", "source/eks-w", "1.0.0"))
+    registry.register(TerraformModule("eks-control", "source/eks-c", "1.0.0"))
+    registry.register(TerraformModule("rds", "source/rds", "1.0.0"))
+    results = registry.search("eks")
+    assert len(results) == 2
+
+
+def test_infra_state_tracker_removal():
+    tracker = InfraStateTracker()
+    tracker.apply("prod", {"vpc": "10.0.0.0/16", "eks": "cluster-1"})
+    diff = tracker.apply("prod", {"vpc": "10.0.0.0/16"})
+    assert "eks" in diff["removed"]
+
+
+def test_infra_state_tracker_stable_checksum():
+    tracker = InfraStateTracker()
+    tracker.apply("prod", {"vpc": "10.0.0.0/16"})
+    cs1 = tracker.checksum("prod")
+    cs2 = tracker.checksum("prod")
+    assert cs1 == cs2
+
+
+def test_terragrunt_config_no_dependencies():
+    cfg = TerragruntConfig(
+        root_include="root.hcl",
+        locals={"env": "staging"},
+        inputs={"name": "test"},
+        dependencies=[],
+    )
+    rendered = cfg.render()
+    assert "dependency" not in rendered

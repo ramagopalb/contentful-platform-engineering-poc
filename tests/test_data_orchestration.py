@@ -89,3 +89,59 @@ def test_multiple_dependencies():
     dag.add_task(Task("c", lambda: 3, dependencies=["a", "b"]))
     results = dag.run()
     assert results["c"].status == TaskStatus.SUCCESS
+
+
+def test_task_output_passthrough():
+    dag = DAG("output_dag")
+    dag.add_task(Task("produce", lambda: {"key": "value"}))
+    results = dag.run()
+    assert results["produce"].output == {"key": "value"}
+
+
+def test_dag_with_no_tasks_returns_empty():
+    dag = DAG("empty_dag")
+    results = dag.run()
+    assert results == {}
+
+
+def test_dag_id_stored():
+    dag = DAG("my_dag_id")
+    assert dag.dag_id == "my_dag_id"
+
+
+def test_task_result_attempts_on_first_success():
+    dag = DAG("first_try")
+    dag.add_task(Task("t", lambda: "ok", retries=3))
+    results = dag.run()
+    assert results["t"].attempts == 1
+
+
+def test_summary_all_success():
+    dag = DAG("all_success")
+    dag.add_task(Task("a", lambda: 1))
+    dag.add_task(Task("b", lambda: 2))
+    dag.run()
+    s = dag.summary()
+    assert s["success"] == 2
+    assert s["failed"] == 0
+
+
+def test_scheduled_dag_last_run_updates():
+    dag = DAG("ts_dag")
+    dag.add_task(Task("t", lambda: 1))
+    sched = ScheduledDAG(dag, "* * * * *")
+    assert sched._last_run is None
+    sched.trigger()
+    assert sched._last_run is not None
+
+
+def test_task_with_zero_retries_single_attempt():
+    dag = DAG("zero_retry")
+    call_count = {"n": 0}
+    def fn():
+        call_count["n"] += 1
+        raise RuntimeError("always fails")
+    dag.add_task(Task("t", fn, retries=0))
+    results = dag.run()
+    assert results["t"].status == TaskStatus.FAILED
+    assert call_count["n"] == 1
